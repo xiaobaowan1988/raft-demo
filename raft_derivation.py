@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from manim import *
 
 # 字体配置：macOS 用 "PingFang SC"，Windows 用 "Microsoft YaHei"，Linux 用 "Noto Sans CJK SC"
@@ -126,17 +128,41 @@ class RaftStory(Scene):
     def construct(self):
         self.camera.background_color = C_BG
         self.caption_mob = None
+        self.timeline = []
 
-        self.stage_0_single_node()
-        self.stage_1_leader_replication()
-        self.stage_2_election_and_term()
-        self.stage_3_majority_commit()
-        self.stage_4_election_restriction()
-        self.stage_5_log_conflict()
+        stages = [
+            ("第 0 幕：单机困境", self.stage_0_single_node),
+            ("第 1 幕：主从日志复制", self.stage_1_leader_replication),
+            ("第 2 幕：选主与任期", self.stage_2_election_and_term),
+            ("第 3 幕：多数派提交", self.stage_3_majority_commit),
+            ("第 4 幕：只提交当前任期的日志 (Figure 8)", self.stage_4_current_term_commit),
+            ("第 5 幕：选举限制", self.stage_5_election_restriction),
+            ("第 6 幕：日志对齐与覆盖", self.stage_6_log_conflict),
+        ]
+        for name, fn in stages:
+            self.timeline.append((name, self.renderer.time))
+            fn()
 
-        end_txt = Text("Raft 核心推导完成：3 个概念 + 2 个 RPC", font=FONT, font_size=36, color=C_LEADER)
-        self.play(FadeIn(end_txt, shift=UP * 0.3), run_time=1.2)
-        self.wait(2.5)
+        self.timeline.append(("总结", self.renderer.time))
+        self.end_card()
+        self.save_timeline()
+
+    def end_card(self):
+        title = Text("Raft 核心推导完成：3 个概念 + 2 个 RPC", font=FONT, font_size=36, color=C_LEADER)
+        todo = Text("本视频未覆盖：持久化 · 客户端幂等与线性一致读 · 日志快照 · 成员变更",
+                    font=FONT, font_size=22, color="#94A3B8")
+        note = Text("这是教学重构，并非论文原始推导。原文：raft.github.io/raft.pdf",
+                    font=FONT, font_size=22, color="#94A3B8")
+        group = VGroup(title, todo, note).arrange(DOWN, buff=0.45)
+        self.play(FadeIn(group, shift=UP * 0.3), run_time=1.2)
+        self.wait(4.0)
+
+    def save_timeline(self):
+        """把各幕起始时间写成 YouTube 章节格式（mm:ss 名称）。"""
+        out = Path(config.media_dir) / "timeline.txt"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f"{int(t) // 60:02d}:{int(t) % 60:02d} {name}" for name, t in self.timeline]
+        out.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def show_stage_banner(self, title: str, subtitle: str):
         t = Text(title, font=FONT, font_size=40, weight=BOLD, color=WHITE)
@@ -163,15 +189,44 @@ class RaftStory(Scene):
             self.play(*[FadeOut(m) for m in to_remove], run_time=0.8)
 
     def fly_msg(self, start, end, text: str, color=WHITE, run_time: float = 1.2):
+        dark_bg = ManimColor(color).to_hex().upper() in DARK_TEXT_BG
+        lbl = Text(text, font=FONT, font_size=15, color=BLACK if dark_bg else WHITE, weight=BOLD)
         pill = RoundedRectangle(
-            corner_radius=0.14, width=max(1.2, len(text) * 0.16 + 0.4), height=0.36,
+            corner_radius=0.14, width=max(1.0, lbl.width + 0.4), height=0.36,
             fill_color=color, fill_opacity=0.9, stroke_width=0
         )
-        lbl = Text(text, font=FONT, font_size=15, color=BLACK if ManimColor(color).to_hex().upper() in DARK_TEXT_BG else WHITE, weight=BOLD)
-        msg = VGroup(pill, lbl).move_to(start)
+        msg = VGroup(pill, lbl)
+
+        # 让气泡停靠在节点圆边之外（起点、终点各向内退半个气泡），不再盖住节点名
+        start, end = np.array(start, dtype=float), np.array(end, dtype=float)
+        vec = end - start
+        dist = np.linalg.norm(vec)
+        if dist > 1e-6:
+            d = vec / dist
+            ext = abs(d[0]) * pill.width / 2 + abs(d[1]) * pill.height / 2 + 0.05
+            ext = min(ext, dist * 0.35)
+            start, end = start + d * ext, end - d * ext
+
+        msg.move_to(start)
         self.play(FadeIn(msg, scale=0.8), run_time=0.25)
         self.play(msg.animate.move_to(end), run_time=run_time, rate_func=smooth)
         self.play(FadeOut(msg, scale=0.8), run_time=0.25)
+
+    def arc_msg(self, a, b, color, run_time: float = 0.8):
+        """节点上方的弧形箭头，用于排成一行的多节点场景。"""
+        p = a.circle.get_top() + UP * 0.55
+        q = b.circle.get_top() + UP * 0.55
+        angle = -TAU / 5 if q[0] > p[0] else TAU / 5
+        arrow = CurvedArrow(p, q, angle=angle, color=color, stroke_width=5)
+        self.play(Create(arrow), run_time=run_time)
+        self.play(FadeOut(arrow), run_time=0.25)
+
+    def add_index_labels(self, node):
+        labels = VGroup(*[
+            Text(f"#{i + 1}", font=FONT, font_size=14, color="#94A3B8").next_to(slot, LEFT, buff=0.12)
+            for i, slot in enumerate(node.log_slots)
+        ])
+        node.add(labels)
 
     def make_client(self, pos):
         box = RoundedRectangle(corner_radius=0.12, width=1.4, height=0.6, stroke_color="#38BDF8", fill_color="#0284C7", fill_opacity=0.2)
@@ -221,10 +276,10 @@ class RaftStory(Scene):
         m1 = VGroup(
             RoundedRectangle(corner_radius=0.12, width=1.6, height=0.34, fill_color=C_FOLLOWER, fill_opacity=0.9, stroke_width=0),
             Text("Append x=1", font=FONT, font_size=14, color=WHITE)
-        ).move_to(n1.circle.get_right())
+        ).move_to(n1.circle.get_right() + RIGHT * 0.9)
         m2 = m1.copy()
         self.play(FadeIn(m1), FadeIn(m2), run_time=0.25)
-        self.play(m1.animate.move_to(n2.circle.get_left()), m2.animate.move_to(n3.circle.get_left()), run_time=1.3)
+        self.play(m1.animate.move_to(n2.circle.get_left() + LEFT * 0.9), m2.animate.move_to(n3.circle.get_left() + LEFT * 0.9), run_time=1.3)
         self.play(FadeOut(m1), FadeOut(m2), run_time=0.25)
 
         s2 = n2.add_log(1, "x=1", "committed")
@@ -293,12 +348,13 @@ class RaftStory(Scene):
             run_time=0.8
         )
         self.fly_msg(n1.circle.get_left(), client.get_right(), "OK ✓", C_COMMITTED, run_time=1.1)
-        self.wait(1.6)
+        self.set_caption("注意：Leader 只靠「数副本」提交当前任期的日志（见第 4 幕）", C_LEADER)
+        self.wait(2.2)
 
         self.clear_stage(client, n1, n2, n3)
 
-    def stage_4_election_restriction(self):
-        self.show_stage_banner("第 4 幕：选举限制", "日志落后的节点，绝对不能被选为新 Leader")
+    def stage_5_election_restriction(self):
+        self.show_stage_banner("第 5 幕：选举限制", "日志落后的节点，绝对不能被选为新 Leader")
 
         n1 = RaftNode("N1", role="Follower", term=1).move_to(LEFT * 3.0 + UP * 1.0)
         n2 = RaftNode("N2", role="Follower", term=1).move_to(UP * 1.0)
@@ -315,7 +371,7 @@ class RaftStory(Scene):
         self.play(*n3.change_role("Candidate", new_term=2), run_time=0.8)
 
         self.fly_msg(n3.circle.get_left(), n2.circle.get_right(), "Vote? (last=1)", C_CANDIDATE, run_time=1.2)
-        self.set_caption("N2 对比日志：我的日志比你新，直接拒绝投票！", C_DIRTY)
+        self.set_caption("N2 先比最后一条的 Term、再比长度：我更新，拒绝！", C_DIRTY)
         self.fly_msg(n2.circle.get_right(), n3.circle.get_left(), "拒绝 ✗", C_DIRTY, run_time=1.1)
 
         self.set_caption("同理 N1 也会拒绝，从而保证新 Leader 必然拥有所有已提交日志", C_COMMITTED)
@@ -323,32 +379,143 @@ class RaftStory(Scene):
 
         self.clear_stage(n1, n2, n3)
 
-    def stage_5_log_conflict(self):
-        self.show_stage_banner("第 5 幕：日志对齐与覆盖", "强制以新 Leader 为准，回退校验并覆盖分叉的脏日志")
+    def stage_4_current_term_commit(self):
+        self.show_stage_banner("第 4 幕：只提交当前任期的日志", "为什么「复制到多数派」对旧任期日志还不够？（论文 Figure 8）")
 
-        n1 = RaftNode("N1", role="Leader", term=2).move_to(LEFT * 2.5 + UP * 1.0)
-        n3 = RaftNode("N3", role="Follower", term=1).move_to(RIGHT * 2.5 + UP * 1.0)
+        xs = [-5.2, -2.6, 0, 2.6, 5.2]
+        s1 = RaftNode("S1", role="Leader", term=2).move_to(RIGHT * xs[0] + UP * 0.2)
+        s2 = RaftNode("S2", role="Follower", term=2).move_to(RIGHT * xs[1] + UP * 0.2)
+        s3 = RaftNode("S3", role="Follower", term=1).move_to(RIGHT * xs[2] + UP * 0.2)
+        s4 = RaftNode("S4", role="Follower", term=1).move_to(RIGHT * xs[3] + UP * 0.2)
+        s5 = RaftNode("S5", role="Follower", term=1).move_to(RIGHT * xs[4] + UP * 0.2)
+        nodes = [s1, s2, s3, s4, s5]
+        for n in nodes:
+            n.add_log(1, "x", "committed")
+
+        self.play(FadeIn(*nodes), run_time=1.0)
+
+        # (a) S1 在 T2 写入 a，只复制给 S2
+        self.set_caption("(a) S1 是 T2 的 Leader，写入 T2:a，只复制到 S2 就宕机")
+        a1 = s1.add_log(2, "a", "uncommitted")
+        self.play(FadeIn(a1))
+        self.arc_msg(s1, s2, C_FOLLOWER)
+        a2 = s2.add_log(2, "a", "uncommitted")
+        self.play(FadeIn(a2))
+        self.play(*s1.change_role("Dead"), run_time=0.8)
+        self.wait(0.6)
+
+        # (b) S5 凭 S3、S4 的票在 T3 当选，写入 b 后宕机
+        self.set_caption("(b) S5 靠 S3、S4 的票在 T3 当选，写入 T3:b 后也宕机")
+        self.play(*s5.change_role("Candidate", new_term=3), run_time=0.8)
+        self.arc_msg(s4, s5, C_COMMITTED)
+        self.arc_msg(s3, s5, C_COMMITTED)
+        self.play(*s3.change_role("Follower", new_term=3), *s4.change_role("Follower", new_term=3),
+                  *s5.change_role("Leader"), run_time=0.8)
+        b5 = s5.add_log(3, "b", "uncommitted")
+        self.play(FadeIn(b5))
+        self.play(*s5.change_role("Dead"), run_time=0.8)
+        self.wait(0.6)
+
+        # (c) S1 重启，T4 当选，把 a 复制给 S3：多数派持有，但它是旧任期日志
+        self.set_caption("(c) S1 重启并在 T4 当选，把 T2:a 复制给 S3：3/5 持有")
+        self.play(*s1.change_role("Candidate", new_term=4), run_time=0.8)
+        self.arc_msg(s2, s1, C_COMMITTED)
+        self.arc_msg(s3, s1, C_COMMITTED)
+        self.play(*s2.change_role("Follower", new_term=4), *s3.change_role("Follower", new_term=4),
+                  *s1.change_role("Leader"), run_time=0.8)
+        self.arc_msg(s1, s3, C_FOLLOWER)
+        a3 = s3.add_log(2, "a", "uncommitted")
+        self.play(FadeIn(a3))
+        self.set_caption("T2:a 已在多数派上，但它是旧任期日志 —— 此时绝不能提交！", C_DIRTY)
+        self.play(*[Indicate(x, color=C_DIRTY) for x in (a1, a2, a3)], run_time=1.4)
+        self.wait(1.0)
+
+        # (d) S1 宕机，S5 凭更新的日志当选，覆盖 a
+        self.set_caption("(d) S1 宕机；S5 的最后日志 T3 更新，赢得选举并覆盖 T2:a", C_DIRTY)
+        self.play(*s1.change_role("Dead"), run_time=0.8)
+        self.play(*s5.change_role("Candidate", new_term=5), run_time=0.8)
+        self.arc_msg(s4, s5, C_COMMITTED)
+        self.arc_msg(s3, s5, C_COMMITTED)
+        self.play(*s5.change_role("Leader"),
+                  *s2.change_role("Follower", new_term=5), *s3.change_role("Follower", new_term=5),
+                  *s4.change_role("Follower", new_term=5), run_time=0.8)
+        self.arc_msg(s5, s3, C_LEADER)
+        self.play(
+            Transform(a2, LogSlot(3, "b", "uncommitted").move_to(a2)),
+            Transform(a3, LogSlot(3, "b", "uncommitted").move_to(a3)),
+            run_time=1.0,
+        )
+        self.set_caption("若 T2:a 已被提交，它却被覆盖了 —— 已提交的日志丢失！", C_DIRTY)
+        self.wait(2.0)
+
+        self.set_caption("规则：只用副本计数提交当前任期日志，旧任期日志随之间接提交", C_COMMITTED)
+        self.wait(3.0)
+
+        self.clear_stage(*nodes)
+
+    def stage_6_log_conflict(self):
+        self.show_stage_banner("第 6 幕：日志对齐与覆盖", "Leader 逐步回退 nextIndex，找到共同前缀后覆盖分叉日志")
+
+        n1 = RaftNode("N1", role="Leader", term=2).move_to(LEFT * 3.8 + UP * 1.0)
+        n3 = RaftNode("N3", role="Follower", term=1).move_to(RIGHT * 3.8 + UP * 1.0)
 
         n1.add_log(1, "x=1", "committed")
+        n1.add_log(2, "y=2", "committed")
         n1.add_log(2, "z=9", "committed")
-
         n3.add_log(1, "x=1", "committed")
-        dirty_slot = n3.add_log(1, "dirty", "dirty")
+        d2 = n3.add_log(1, "d1", "dirty")
+        d3 = n3.add_log(1, "d2", "dirty")
+        self.add_index_labels(n1)
+        self.add_index_labels(n3)
 
         self.play(FadeIn(n1, n3), run_time=1.0)
-        self.set_caption("断网恢复的 N3 带着一条未提交的脏日志 T1:dirty")
-        self.play(Indicate(dirty_slot, color=C_DIRTY), run_time=1.0)
+        self.set_caption("断网恢复的 N3 带着两条未提交的脏日志（T1:d1、T1:d2）")
+        self.play(Indicate(d2, color=C_DIRTY), Indicate(d3, color=C_DIRTY), run_time=1.0)
 
-        self.set_caption("新 Leader N1 发送 AppendEntries，携带前一条日志校验位 (idx=1, T1)")
-        self.fly_msg(n1.circle.get_right(), n3.circle.get_left(), "prev=(1,T1) + T2:z=9", C_LEADER, run_time=1.4)
+        def ni_text(v):
+            return Text(f"nextIndex[N3] = {v}", font=FONT, font_size=24, color=C_LEADER).move_to(UP * 2.4)
 
-        self.set_caption("N3 校验 idx=1 匹配，直接用 Leader 的 T2:z=9 覆盖本地脏日志！", C_COMMITTED)
-        clean_slot = LogSlot(2, "z=9", "committed").move_to(dirty_slot)
+        ni = ni_text(4)
+        self.set_caption("N1 从末尾试探：prev=(#3, T2)，并附带 leaderCommit")
+        self.play(FadeIn(ni))
+        self.fly_msg(n1.circle.get_right(), n3.circle.get_left(), "prev=(#3,T2)", C_LEADER, run_time=1.2)
+        self.set_caption("N3 的 #3 是 T1，与 T2 不匹配 → 拒绝", C_DIRTY)
+        self.fly_msg(n3.circle.get_left(), n1.circle.get_right(), "拒绝 ✗", C_DIRTY, run_time=1.0)
+        self.play(Transform(ni, ni_text(3)), run_time=0.6)
+
+        self.set_caption("Leader 把 nextIndex 回退一步，重试 prev=(#2, T2)")
+        self.fly_msg(n1.circle.get_right(), n3.circle.get_left(), "prev=(#2,T2)", C_LEADER, run_time=1.2)
+        self.set_caption("N3 的 #2 仍是 T1 → 再次拒绝", C_DIRTY)
+        self.fly_msg(n3.circle.get_left(), n1.circle.get_right(), "拒绝 ✗", C_DIRTY, run_time=1.0)
+        self.play(Transform(ni, ni_text(2)), run_time=0.6)
+
+        self.set_caption("再退一步：prev=(#1, T1)，N3 的 #1 恰好是 T1 → 匹配！", C_COMMITTED)
+        self.fly_msg(n1.circle.get_right(), n3.circle.get_left(), "prev=(#1,T1) + 2 条日志", C_LEADER, run_time=1.4)
+
+        self.set_caption("N3 丢弃 #2 起的脏日志，追加 T2:y=2、T2:z=9，并按 leaderCommit 提交", C_COMMITTED)
         self.play(
             *n3.change_role("Follower", new_term=2),
-            Transform(dirty_slot, clean_slot),
-            run_time=1.2
+            Transform(d2, LogSlot(2, "y=2", "committed").move_to(d2)),
+            Transform(d3, LogSlot(2, "z=9", "committed").move_to(d3)),
+            run_time=1.2,
         )
         self.wait(2.0)
 
-        self.clear_stage(n1, n3)
+        self.clear_stage(n1, n3, ni)
+
+
+class RaftThumbnail(Scene):
+    """YouTube 缩略图：manim -s -qh raft_derivation.py RaftThumbnail"""
+    def construct(self):
+        self.camera.background_color = C_BG
+        title = Text("从 0 推导 Raft", font=FONT, font_size=110, weight=BOLD, color=WHITE)
+        sub = Text("共识算法 · 7 幕动画讲解", font=FONT, font_size=44, color=C_LEADER)
+        head = VGroup(title, sub).arrange(DOWN, buff=0.35).to_edge(UP, buff=0.7)
+
+        roles = ["Follower", "Leader", "Follower"]
+        nodes = VGroup(*[RaftNode(f"N{i + 1}", role=r, term=2) for i, r in enumerate(roles)])
+        for n in nodes:
+            n.add_log(1, "x=1", "committed")
+            n.add_log(2, "y=2", "committed")
+        nodes.arrange(RIGHT, buff=2.4).scale(1.35).to_edge(DOWN, buff=0.5)
+        self.add(head, nodes)
