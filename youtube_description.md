@@ -1,25 +1,27 @@
-# YouTube 发布文案
+# YouTube Listing
 
-**标题**：从 0 推导 Raft 共识算法（7 幕动画讲解）
+**Title**: Deriving Raft Consensus From Scratch (7-Act Animation)
 
-**说明**：
-用动画从"单机宕机"出发，一步步补出 Raft 的核心：角色、任期、日志，以及 RequestVote / AppendEntries 两个 RPC。
+**Description**:
+Starting from a single server that crashes, this animation builds up the core of Raft step by step: roles, terms, the log, and the two RPCs, RequestVote and AppendEntries.
 
-> 说明：这是一种教学上的重构，并非 Raft 论文作者的原始推导思路。论文的设计方法是把共识问题分解为选主、日志复制、安全性和成员变更，并缩小状态空间。
-> 原文：In Search of an Understandable Consensus Algorithm — https://raft.github.io/raft.pdf
+Note: this is a teaching reconstruction, not the original line of reasoning from the Raft authors. The paper designs Raft by decomposing consensus into leader election, log replication, safety, and membership changes, and by reducing the state space.
+Paper: "In Search of an Understandable Consensus Algorithm" — https://raft.github.io/raft.pdf
 
-本视频未覆盖：持久化、客户端幂等与线性一致读、日志快照、成员变更。
+Not covered: persistence, client idempotency and linearizable reads, log snapshots, membership changes.
 
-章节：
-00:00 第 0 幕：单机困境
-00:15 第 1 幕：主从日志复制
-00:28 第 2 幕：选主与任期
-00:46 第 3 幕：多数派提交
-01:06 第 4 幕：只提交当前任期的日志 (Figure 8)
-01:45 第 5 幕：选举限制
-01:57 第 6 幕：日志对齐与覆盖
-02:21 总结
+Narration is English (synthesized voice). On-screen captions are in Chinese.
 
-**标签**：Raft, 共识算法, 分布式系统, 分布式一致性, Manim, 动画讲解
+Chapters:
+00:00 Act 0: The single-server problem
+00:15 Act 1: Leader-based log replication
+00:28 Act 2: Leader election and terms
+00:46 Act 3: Committing with a majority
+01:06 Act 4: Only commit entries from the current term (Figure 8)
+01:45 Act 5: The election restriction
+01:57 Act 6: Log matching and overwriting conflicts
+02:21 Summary
 
-**缩略图**：用 `manim -s -qh raft_derivation.py RaftThumbnail` 生成。
+**Tags**: Raft, consensus algorithm, distributed systems, distributed consensus, Manim, animation, explainer
+
+**Thumbnail**: generate with `manim -s -qh raft_derivation.py RaftThumbnail`. Its title text is Chinese; edit the two `Text(...)` lines in `RaftThumbnail` for an English version, e.g. "Raft From Scratch" / "Consensus · 7-Act Animation".
