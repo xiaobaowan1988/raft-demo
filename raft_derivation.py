@@ -13,6 +13,9 @@ C_UNCOMMITTED = "#EAB308" # 亮黄
 C_DIRTY = "#EF4444"       # 警示红
 C_BG = "#0F172A"          # 深蓝灰背景
 
+# 这些底色的消息气泡使用黑色文字（统一用大写 hex 比较，避免 ManimColor 与 str 比较报错）
+DARK_TEXT_BG = {C_LEADER.upper(), C_UNCOMMITTED.upper(), "#FFFFFF"}
+
 
 class LogSlot(VGroup):
     """单个日志格子：支持 uncommitted / committed / dirty 三种状态"""
@@ -164,7 +167,7 @@ class RaftStory(Scene):
             corner_radius=0.14, width=max(1.2, len(text) * 0.16 + 0.4), height=0.36,
             fill_color=color, fill_opacity=0.9, stroke_width=0
         )
-        lbl = Text(text, font=FONT, font_size=15, color=BLACK if color in [C_LEADER, C_UNCOMMITTED, WHITE] else WHITE, weight=BOLD)
+        lbl = Text(text, font=FONT, font_size=15, color=BLACK if ManimColor(color).to_hex().upper() in DARK_TEXT_BG else WHITE, weight=BOLD)
         msg = VGroup(pill, lbl).move_to(start)
         self.play(FadeIn(msg, scale=0.8), run_time=0.25)
         self.play(msg.animate.move_to(end), run_time=run_time, rate_func=smooth)
@@ -205,7 +208,7 @@ class RaftStory(Scene):
         client = self.make_client(LEFT * 5)
         n1 = RaftNode("N1", role="Leader", term=1).move_to(LEFT * 1.2 + UP * 0.8)
         n2 = RaftNode("N2", role="Follower", term=1).move_to(RIGHT * 2.8 + UP * 1.6)
-        n3 = RaftNode("N3", role="Follower", term=1).move_to(RIGHT * 2.8 + DOWN * 0.8)
+        n3 = RaftNode("N3", role="Follower", term=1).move_to(RIGHT * 2.8 + DOWN * 1.9)
 
         self.play(FadeIn(client, n1, n2, n3), run_time=1.0)
         self.set_caption("所有写请求统一发给 Leader (N1)，保证全局唯一顺序")
@@ -266,7 +269,7 @@ class RaftStory(Scene):
         client = self.make_client(LEFT * 5)
         n1 = RaftNode("N1", role="Leader", term=1).move_to(LEFT * 1.2 + UP * 0.8)
         n2 = RaftNode("N2", role="Follower", term=1).move_to(RIGHT * 2.8 + UP * 1.6)
-        n3 = RaftNode("N3", role="Follower", term=1).move_to(RIGHT * 2.8 + DOWN * 0.8)
+        n3 = RaftNode("N3", role="Follower", term=1).move_to(RIGHT * 2.8 + DOWN * 1.9)
 
         self.play(FadeIn(client, n1, n2, n3), run_time=1.0)
         self.set_caption("Leader 收到 x=3，先写入本地日志（黄色 = 未提交）")
