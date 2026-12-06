@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="An interactive Raft consensus simulator: crash nodes, partition the network, replay Figures 7 and 8 from the paper, and break the safety rules on purpose.">
+<title>Raft Playground — an interactive consensus simulator</title>
+<style>
+:root{
+  --bg:#0F172A; --panel:#131F38; --panel2:#1B2A47; --line:#2B3B5C; --text:#E2E8F0; --muted:#94A3B8;
+  --leader:#F59E0B; --follower:#3B82F6; --candidate:#A855F7; --dead:#6B7280;
+  --ok:#10B981; --bad:#EF4444; --warn:#EAB308;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
+button,select,input{font:inherit;color:inherit}
+header{padding:16px 20px 8px;max-width:1280px;margin:0 auto}
+h1{margin:0;font-size:22px;letter-spacing:.2px}
+h1 span{color:var(--leader)}
+.tag{color:var(--muted);margin:4px 0 0}
+details.help{margin:10px 0 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+details.help summary{cursor:pointer;color:var(--muted)}
+details.help ul{margin:8px 0 4px 18px;padding:0}
+details.help li{margin:3px 0}
+main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;max-width:1280px;margin:0 auto;padding:8px 20px 28px}
+@media (max-width:980px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.card h2{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer}
+button:hover:not(:disabled){border-color:#4B6190;background:#22335A}
+button:disabled{opacity:.4;cursor:default}
+button.primary{background:#2563EB;border-color:#3B82F6}
+button.primary:hover:not(:disabled){background:#1D4ED8}
+button.danger{border-color:#7F1D1D}
+button.seg.on{background:#2563EB;border-color:#3B82F6}
+button:focus-visible,select:focus-visible,input:focus-visible,.node:focus-visible{outline:2px solid #60A5FA;outline-offset:2px}
+select{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.stage{min-width:0}
+#banner{display:none;margin-bottom:12px;border-radius:12px;padding:10px 14px;border:1px solid #7F1D1D;background:#3B1219;color:#FECACA}
+#banner b{color:#fff}
+#toast{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:#0B1226;border:1px solid var(--line);padding:6px 12px;border-radius:999px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:3;max-width:90%;text-align:center}
+#toast.show{opacity:1}
+.svgwrap{position:relative;background:radial-gradient(ellipse at 50% 40%,#16233F,#0F172A 70%);border:1px solid var(--line);border-radius:12px;padding:4px}
+svg{width:100%;height:auto;display:block;max-height:70vh}
+.edge{stroke:#2B3B5C;stroke-width:1.5}
+.edge.cut{stroke:var(--bad);stroke-dasharray:6 5;stroke-width:2}
+.hit{stroke:transparent;stroke-width:16;cursor:pointer}
+.hit:hover + .edge, .edge-wrap:hover .edge{stroke:#60A5FA}
+.node{cursor:pointer;outline:none}
+.node .body{stroke-width:3.5;transition:fill .2s,stroke .2s}
+.node.sel .body{stroke-width:5}
+.node text{pointer-events:none;text-anchor:middle}
+.nname{font-weight:700;font-size:17px;fill:#fff}
+.nterm{font-size:12px;fill:#CBD5E1}
+.nrole{font-size:12px;font-weight:600}
+.nvote{font-size:11px;fill:var(--muted)}
+.cross{stroke:var(--bad);stroke-width:5;stroke-linecap:round}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--muted);font-size:12px;margin:8px 2px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.dot.ring{background:transparent;border:2px solid}
+.logs h2{margin-top:0}
+.lrow{display:flex;align-items:center;gap:8px;margin:3px 0}
+.lname{width:88px;flex:none;font-weight:700;white-space:nowrap}
+.lname small{color:var(--muted);font-weight:400}
+.lcells{display:flex;gap:3px;overflow-x:auto;padding-bottom:3px;min-width:0}
+.cell{flex:none;width:26px;height:26px;border-radius:5px;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;border:1.5px dashed rgba(255,255,255,.35);opacity:.6}
+.cell.committed{opacity:1;border:1.5px solid rgba(255,255,255,.25);box-shadow:inset 0 -3px 0 var(--ok)}
+.cell.bad{outline:2px solid var(--bad);outline-offset:1px}
+.cell.hdr{background:none;border:none;box-shadow:none;color:var(--muted);font-weight:400;opacity:1;height:18px}
+.lrow.dead .lname{color:var(--dead);text-decoration:line-through}
+.lrow.dead .lcells{opacity:.4}
+.lrow.ledger{border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:6px}
+.lrow.ledger .lname{color:var(--ok)}
+.lrow.ledger .lname small{display:block}
+.empty{color:var(--muted);font-size:12px;align-self:center}
+.field{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;margin:6px 0}
+.field label{color:var(--text)}
+.field output{color:var(--muted);font-variant-numeric:tabular-nums;min-width:62px;text-align:right}
+.field input[type=range]{grid-column:1 / -1;width:100%;accent-color:#3B82F6}
+.chk{display:flex;gap:8px;align-items:flex-start;margin:7px 0}
+.chk input{margin-top:3px;accent-color:#EF4444}
+.chk small{display:block;color:var(--muted)}
+.warn{color:var(--warn);font-size:12px;margin-top:4px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:13px}
+.kv dt{color:var(--muted)}.kv dd{margin:0;font-variant-numeric:tabular-nums}
+#events{max-height:260px;overflow:auto;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+#events div{padding:2px 0;border-bottom:1px dashed #22314F}
+#events .t{color:var(--muted);margin-right:6px}
+.k-election{color:#D8B4FE}.k-leader{color:#FCD34D;font-weight:600}.k-commit{color:#6EE7B7}
+.k-fault{color:#FCA5A5}.k-vote{color:#C4B5FD}.k-rep{color:#93C5FD}.k-hb{color:#64748B}.k-info{color:#CBD5E1}
+.steps{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:6px}
+.steps button{width:100%;text-align:left}
+.sdesc{color:var(--muted);margin:6px 0 0;font-size:13px}
+.sdesc b{color:var(--text)}
+footer{max-width:1280px;margin:0 auto;padding:0 20px 28px;color:var(--muted);font-size:12.5px}
+footer a{color:#93C5FD}
+.hint{color:var(--muted);font-size:12px;margin-top:6px}
+kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Raft <span>Playground</span></h1>
+  <p class="tag">A faithful, step-by-step simulator of the Raft consensus algorithm. Crash nodes, cut the network, and watch elections and log replication happen — or break the rules on purpose.</p>
+  <details class="help">
+    <summary>How to read this page</summary>
+    <ul>
+      <li><b>Nodes</b> are colored by role: <span style="color:var(--leader)">Leader</span>, <span style="color:var(--follower)">Follower</span>, <span style="color:var(--candidate)">Candidate</span>, gray = crashed. <b>T3</b> is the node's current term. The thin ring around a node is its election timer (or heartbeat timer for a leader).</li>
+      <li><b>Click a node</b> to inspect it and crash it, force an election timeout, or send it a client write. <b>Click a line</b> between two nodes to cut or restore that network link.</li>
+      <li>The <b>log table</b> shows each node's entries as colored boxes (the number is the entry's term). Solid with a green bar = committed on that node; dashed = not yet committed. The top row is every entry any leader has ever committed.</li>
+      <li>Everything runs in <b>virtual time</b> with a seeded random generator, so a run is reproducible: same seed, same story. Use <kbd>Space</kbd> to play/pause, <kbd>→</kbd> to step one event, <kbd>R</kbd> to reset.</li>
+      <li>Pick a <b>scenario</b> on the right for guided experiments (the famous Figure 7 and Figure 8 from the Raft paper, quorum, partitions, split votes, the election restriction).</li>
+    </ul>
+  </details>
+</header>
+
+<main>
+  <section class="stage">
+    <div id="banner" role="alert"></div>
+    <div class="svgwrap">
+      <div id="toast" role="status"></div>
+      <svg id="cluster" viewBox="0 0 640 560" role="img" aria-label="Raft cluster diagram"></svg>
+    </div>
+    <div class="legend">
+      <span><i class="dot" style="background:#A855F7"></i>RequestVote</span>
+      <span><i class="dot" style="background:#3B82F6"></i>Heartbeat</span>
+      <span><i class="dot" style="background:#F59E0B"></i>AppendEntries (with entries)</span>
+      <span><i class="dot ring" style="border-color:#10B981"></i>reply ✓</span>
+      <span><i class="dot ring" style="border-color:#EF4444"></i>reply ✗</span>
+      <span style="color:var(--bad)">✕ message lost</span>
+    </div>
+    <div class="card logs">
+      <h2>Logs <span style="text-transform:none;letter-spacing:0;font-weight:400">(entry number = term)</span></h2>
+      <div id="logtable"></div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h2>Simulation</h2>
+      <div class="row">
+        <button id="play" class="primary" style="min-width:84px">Pause</button>
+        <button id="step" title="Process the next single event (→)">Step event</button>
+        <button id="reset" title="Reload the current scenario (R)">Reset</button>
+      </div>
+      <div class="row" style="margin-top:8px" id="speeds"></div>
+      <div class="row" style="margin-top:8px">
+        <label for="seed" style="color:var(--muted)">Seed</label>
+        <input id="seed" type="number" value="7" style="width:76px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:5px 8px">
+        <button id="rseed" title="Random seed and reset">🎲</button>
+        <label for="size" style="color:var(--muted);margin-left:6px">Nodes</label>
+        <select id="size"><option>3</option><option selected>5</option><option>7</option></select>
+        <span id="clock" style="margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums">t = 0.00 s</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Scenario</h2>
+      <select id="scenario" style="width:100%"></select>
+      <p class="sdesc" id="sdesc"></p>
+      <ol class="steps" id="steps"></ol>
+    </div>
+
+    <div class="card">
+      <h2>Actions</h2>
+      <div class="row">
+        <button id="a-write" class="primary">Write to leader</button>
+        <button id="a-crash" class="danger">Crash leader</button>
+        <button id="a-restart">Restart crashed</button>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <button id="a-isolate">Isolate leader</button>
+        <button id="a-split">Split cluster</button>
+        <button id="a-heal">Heal network</button>
+      </div>
+      <p class="hint">Split cluster puts the leader in the minority side. You can also click any line in the diagram to cut a single link.</p>
+    </div>
+
+    <div class="card">
+      <h2>Selected node</h2>
+      <div id="inspect"><span class="hint">Click a node in the diagram.</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Timing &amp; network</h2>
+      <div id="sliders"></div>
+      <div class="warn" id="timewarn"></div>
+    </div>
+
+    <div class="card">
+      <h2>Options &amp; breaking the rules</h2>
+      <label class="chk"><input type="checkbox" id="o-noop"><span>Leader appends a no-op when elected<small>Common optimization; lets a new leader commit older entries right away.</small></span></label>
+      <label class="chk"><input type="checkbox" id="o-unsafe"><span>Commit old-term entries by counting replicas<small>Breaks the Figure 8 rule. Try it in the “Figure 8” scenario.</small></span></label>
+      <label class="chk"><input type="checkbox" id="o-norestrict"><span>Skip the election restriction<small>Vote for candidates even if their log is behind.</small></span></label>
+    </div>
+
+    <div class="card">
+      <h2>Event log</h2>
+      <label class="chk" style="margin:0 0 6px"><input type="checkbox" id="o-hb" style="accent-color:#3B82F6"><span>Show heartbeats and routine replies</span></label>
+      <div id="events"></div>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  Based on <a href="https://raft.github.io/raft.pdf" target="_blank" rel="noopener">“In Search of an Understandable Consensus Algorithm”</a> (Ongaro &amp; Ousterhout). This is a teaching simulator: it keeps Raft's persistent state (term, vote, log) across crashes, resets volatile state on restart, and checks safety against a ledger of everything any leader has committed. It does not implement snapshots, membership changes, or persistence delays.
+</footer>
+
+<script>
+(() => {
+'use strict';
+const SVGNS = 'http://www.w3.org/2000/svg';
+const $ = (s, r = document) => r.querySelector(s);
+const el = (name, attrs = {}, parent) => {
+  const e = document.createElementNS(SVGNS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const pk = (a, b) => a < b ? a + '-' + b : b + '-' + a;
+const termColor = t => t === 0 ? '#475569' : `hsl(${(t * 67 + 200) % 360},58%,40%)`;
+const ROLE_COLOR = {leader:'#F59E0B', follower:'#3B82F6', candidate:'#A855F7', dead:'#6B7280'};
+
+const DEFAULTS = {dMin:200, dMax:400, drop:0, elMin:2500, elMax:5000, hb:800, noop:false, unsafeCommit:false, noRestriction:false};
+
+/* ------------------------------------------------------------------ simulation */
+class Sim {
+  constructor(params){ this.params = Object.assign({}, DEFAULTS, params || {}); this.reset(5, 7); }
+
+  reset(n, seed){
+    this.n = n; this.seed = seed; this.rng = mulberry32(seed);
+    this.time = 0; this.msgs = []; this.fx = []; this.nextMsgId = 1;
+    this.cut = new Set(); this.ledger = []; this.violation = null;
+    this.events = []; this.cmdCounter = 0;
+    this.nodes = [];
+    for (let i = 0; i < n; i++) this.nodes.push({
+      id:i, alive:true, term:0, votedFor:null, log:[], commit:0, role:'follower',
+      votes:new Set(), nextIndex:[], matchIndex:[], elStart:0, elDeadline:0, hbDeadline:0, leaderHint:null
+    });
+    for (const nd of this.nodes) this.resetElection(nd);
+  }
+
+  rand(a, b){ return a + this.rng() * (b - a); }
+  emit(kind, text){ this.events.push({t:this.time, kind, text}); if (this.events.length > 600) this.events.splice(0, 100); }
+  S(i){ return 'S' + (i + 1); }
+  resetElection(nd){ nd.elStart = this.time; nd.elDeadline = this.time + this.rand(this.params.elMin, this.params.elMax); }
+  lastIdx(nd){ return nd.log.length; }
+  lastTerm(nd){ return nd.log.length ? nd.log[nd.log.length - 1].term : 0; }
+  leaderId(){
+    let best = -1;
+    for (const nd of this.nodes) if (nd.alive && nd.role === 'leader' && (best < 0 || nd.term > this.nodes[best].term)) best = nd.id;
+    return best;
+  }
+
+  /* ---- scheduling */
+  nextEvent(){
+    let best = null;
+    for (const m of this.msgs) if (!best || m.at < best.at) best = {at:m.at, kind:'msg', m};
+    for (const nd of this.nodes) {
+      if (!nd.alive) continue;
+      if (nd.role === 'leader') { if (!best || nd.hbDeadline < best.at) best = {at:nd.hbDeadline, kind:'hb', nd}; }
+      else if (!best || nd.elDeadline < best.at) best = {at:nd.elDeadline, kind:'el', nd};
+    }
+    return best;
+  }
+  fire(ev){
+    this.time = Math.max(this.time, ev.at);
+    if (ev.kind === 'msg') { this.msgs.splice(this.msgs.indexOf(ev.m), 1); this.deliver(ev.m); }
+    else if (ev.kind === 'hb') { this.emit('hb', `${this.S(ev.nd.id)} sends heartbeats / AppendEntries (term ${ev.nd.term})`); this.broadcastAE(ev.nd, true); ev.nd.hbDeadline = this.time + this.params.hb; }
+    else this.electionTimeout(ev.nd);
+  }
+  advance(dt){
+    const target = this.time + dt;
+    for (let guard = 0; guard < 100000; guard++) {
+      const ev = this.nextEvent();
+      if (!ev || ev.at > target) break;
+      this.fire(ev);
+    }
+    this.time = Math.max(this.time, target);
+    this.checkSafety();
+    this.fx = this.fx.filter(f => this.time - f.t < 700);
+  }
+  stepOne(){ const ev = this.nextEvent(); if (ev) { this.fire(ev); this.checkSafety(); } }
+
+  /* ---- network */
+  send(from, to, type, payload){
+    const delay = this.rand(this.params.dMin, this.params.dMax);
+    const lost = this.rng() < this.params.drop;
+    if (this.cut.has(pk(from, to))) { this.fx.push({kind:'cut', from, to, t:this.time}); return; }
+    if (lost) { this.fx.push({kind:'drop', from, to, t:this.time}); return; }
+    this.msgs.push({id:this.nextMsgId++, from, to, type, payload, sent:this.time, at:this.time + delay});
+  }
+  toggleCut(a, b){
+    const k = pk(a, b);
+    if (this.cut.has(k)) { this.cut.delete(k); this.emit('fault', `Link ${this.S(a)}–${this.S(b)} restored`); }
+    else {
+      this.cut.add(k);
+      this.msgs = this.msgs.filter(m => { const hit = pk(m.from, m.to) === k; if (hit) this.fx.push({kind:'cut', from:m.from, to:m.to, t:this.time}); return !hit; });
+      this.emit('fault', `Link ${this.S(a)}–${this.S(b)} cut`);
+    }
+  }
+  setCut(a, b, on){ if (this.cut.has(pk(a, b)) !== on) this.toggleCut(a, b); }
+  isolate(id){ for (const o of this.nodes) if (o.id !== id) this.setCut(id, o.id, true); }
+  healAll(){ if (this.cut.size) { this.cut.clear(); this.emit('fault', 'Network healed: all links restored'); } }
+  split(){
+    const lead = this.leaderId(), k = Math.floor(this.n / 2);
+    const minority = new Set([lead >= 0 ? lead : 0]);
+    for (let i = 0; minority.size < k && i < this.n; i++) minority.add(i);
+    for (const a of this.nodes) for (const b of this.nodes)
+      if (a.id < b.id) this.setCut(a.id, b.id, minority.has(a.id) !== minority.has(b.id));
+    this.emit('fault', `Network split: {${[...minority].map(i => this.S(i)).join(', ')}} | rest`);
+  }
+
+  /* ---- faults */
+  crash(id){
+    const nd = this.nodes[id]; if (!nd.alive) return;
+    nd.alive = false; nd.role = 'follower'; nd.votes = new Set();
+    this.emit('fault', `${this.S(id)} crashed`);
+  }
+  restart(id){
+    const nd = this.nodes[id]; if (nd.alive) return;
+    nd.alive = true; nd.role = 'follower'; nd.commit = 0; nd.votes = new Set();
+    this.resetElection(nd);
+    this.emit('fault', `${this.S(id)} restarted (term, vote and log survived; commit index reset)`);
+  }
+  forceTimeout(id){
+    const nd = this.nodes[id]; if (!nd.alive || nd.role === 'leader') return false;
+    nd.elDeadline = this.time; return true;
+  }
+
+  /* ---- raft rules */
+  stepDown(nd, term){
+    const was = nd.role;
+    nd.term = term; nd.votedFor = null; nd.role = 'follower'; nd.votes = new Set();
+    if (was === 'leader') { this.resetElection(nd); this.emit('leader', `${this.S(nd.id)} steps down (saw term ${term})`); }
+    else if (was === 'candidate') this.emit('election', `${this.S(nd.id)} drops its candidacy (saw term ${term})`);
+  }
+  electionTimeout(nd){
+    nd.term++; nd.role = 'candidate'; nd.votedFor = nd.id; nd.votes = new Set([nd.id]); nd.leaderHint = null;
+    this.resetElection(nd);
+    this.emit('election', `${this.S(nd.id)} election timeout → Candidate in term ${nd.term}`);
+    for (const p of this.nodes) if (p.id !== nd.id)
+      this.send(nd.id, p.id, 'RV', {term:nd.term, cand:nd.id, lastIdx:this.lastIdx(nd), lastTerm:this.lastTerm(nd)});
+  }
+  becomeLeader(nd){
+    nd.role = 'leader'; nd.leaderHint = nd.id;
+    nd.nextIndex = this.nodes.map(() => nd.log.length + 1);
+    nd.matchIndex = this.nodes.map(() => 0);
+    this.emit('leader', `${this.S(nd.id)} wins the election and becomes Leader of term ${nd.term} (${nd.votes.size}/${this.n} votes)`);
+    if (this.params.noop) nd.log.push({term:nd.term, cmd:'no-op'});
+    this.broadcastAE(nd, false);
+    nd.hbDeadline = this.time + this.params.hb;
+    this.checkLeaderCompleteness(nd);
+  }
+  broadcastAE(nd, heartbeat){ for (const p of this.nodes) if (p.id !== nd.id) this.sendAE(nd, p.id, heartbeat); }
+  sendAE(nd, peer, heartbeat){
+    const ni = nd.nextIndex[peer], prevIdx = ni - 1;
+    const prevTerm = prevIdx > 0 ? nd.log[prevIdx - 1].term : 0;
+    const entries = nd.log.slice(prevIdx).map(e => ({term:e.term, cmd:e.cmd}));
+    this.send(nd.id, peer, 'AE', {term:nd.term, leader:nd.id, prevIdx, prevTerm, entries, commit:nd.commit, hb:heartbeat && entries.length === 0});
+  }
+
+  deliver(m){
+    const nd = this.nodes[m.to];
+    if (!nd.alive) { this.fx.push({kind:'drop', from:m.from, to:m.to, t:this.time}); return; }
+    if (m.type === 'RV') this.onRV(nd, m);
+    else if (m.type === 'RVR') this.onRVR(nd, m);
+    else if (m.type === 'AE') this.onAE(nd, m);
+    else this.onAER(nd, m);
+  }
+  onRV(nd, m){
+    const p = m.payload;
+    if (p.term > nd.term) this.stepDown(nd, p.term);
+    let grant = false, why = '';
+    if (p.term < nd.term) why = `its term ${p.term} is stale (mine is ${nd.term})`;
+    else if (nd.votedFor !== null && nd.votedFor !== p.cand) why = `already voted for ${this.S(nd.votedFor)} in term ${nd.term}`;
+    else {
+      const li = this.lastIdx(nd), lt = this.lastTerm(nd);
+      const upToDate = p.lastTerm > lt || (p.lastTerm === lt && p.lastIdx >= li);
+      if (upToDate) grant = true;
+      else if (this.params.noRestriction) { grant = true; why = ' (election restriction skipped!)'; }
+      else why = `its log (last: term ${p.lastTerm}, #${p.lastIdx}) is behind mine (term ${lt}, #${li})`;
+    }
+    if (grant) {
+      nd.votedFor = p.cand; this.resetElection(nd);
+      this.emit('vote', `${this.S(nd.id)} votes for ${this.S(p.cand)} in term ${nd.term}${why}`);
+    } else this.emit('vote', `${this.S(nd.id)} denies ${this.S(p.cand)}: ${why}`);
+    this.send(nd.id, m.from, 'RVR', {term:nd.term, granted:grant});
+  }
+  onRVR(nd, m){
+    const p = m.payload;
+    if (p.term > nd.term) { this.stepDown(nd, p.term); return; }
+    if (nd.role !== 'candidate' || p.term !== nd.term || !p.granted) return;
+    nd.votes.add(m.from);
+    if (nd.votes.size > this.n / 2) this.becomeLeader(nd);
+  }
+  onAE(nd, m){
+    const p = m.payload;
+    if (p.term < nd.term) { this.send(nd.id, m.from, 'AER', {term:nd.term, ok:false, match:0, hb:p.hb}); return; }
+    if (p.term > nd.term) this.stepDown(nd, p.term);
+    if (nd.role !== 'follower') { // candidate (or stale leader) in the same term
+      if (nd.role === 'leader') return;
+      nd.role = 'follower'; nd.votes = new Set();
+      this.emit('election', `${this.S(nd.id)} recognises ${this.S(p.leader)} as leader of term ${p.term}`);
+    }
+    nd.leaderHint = p.leader; this.resetElection(nd);
+    if (p.prevIdx > nd.log.length || (p.prevIdx > 0 && nd.log[p.prevIdx - 1].term !== p.prevTerm)) {
+      this.emit('rep', `${this.S(nd.id)} rejects AppendEntries from ${this.S(p.leader)}: no entry #${p.prevIdx} with term ${p.prevTerm}`);
+      this.send(nd.id, m.from, 'AER', {term:nd.term, ok:false, match:0, hb:false});
+      return;
+    }
+    let appended = 0, truncated = false;
+    p.entries.forEach((e, i) => {
+      const idx = p.prevIdx + 1 + i;
+      if (idx <= nd.log.length && nd.log[idx - 1].term !== e.term) {
+        this.emit('rep', `${this.S(nd.id)} deletes conflicting entries from #${idx} on`);
+        nd.log.length = idx - 1; truncated = true;
+      }
+      if (idx > nd.log.length) { nd.log.push({term:e.term, cmd:e.cmd}); appended++; }
+    });
+    if (appended) this.emit('rep', `${this.S(nd.id)} appends ${appended} entr${appended > 1 ? 'ies' : 'y'} from ${this.S(p.leader)} (log length ${nd.log.length})`);
+    if (!p.entries.length) this.emit('hb', `${this.S(nd.id)} accepts heartbeat from ${this.S(p.leader)}`);
+    const lastNew = p.prevIdx + p.entries.length;
+    if (p.commit > nd.commit) this.setCommit(nd, Math.min(p.commit, lastNew));
+    this.send(nd.id, m.from, 'AER', {term:nd.term, ok:true, match:lastNew, hb:p.hb});
+  }
+  onAER(nd, m){
+    const p = m.payload;
+    if (p.term > nd.term) { this.stepDown(nd, p.term); return; }
+    if (nd.role !== 'leader' || p.term !== nd.term) return;
+    const peer = m.from;
+    if (p.ok) {
+      nd.matchIndex[peer] = Math.max(nd.matchIndex[peer], p.match);
+      nd.nextIndex[peer] = nd.matchIndex[peer] + 1;
+      this.advanceCommit(nd);
+    } else {
+      nd.nextIndex[peer] = Math.max(nd.matchIndex[peer] + 1, nd.nextIndex[peer] - 1);
+      this.emit('rep', `${this.S(nd.id)} backs nextIndex[${this.S(peer)}] up to ${nd.nextIndex[peer]} and retries`);
+      this.sendAE(nd, peer, false);
+    }
+  }
+  advanceCommit(nd){
+    for (let N = nd.log.length; N > nd.commit; N--) {
+      let c = 1;
+      for (const p of this.nodes) if (p.id !== nd.id && nd.matchIndex[p.id] >= N) c++;
+      if (c > this.n / 2) {
+        if (nd.log[N - 1].term === nd.term || this.params.unsafeCommit) {
+          const old = nd.log[N - 1].term !== nd.term;
+          this.emit('commit', `${this.S(nd.id)} commits up to #${N} (${c}/${this.n} replicas${old ? ', OLD-TERM entry committed by counting!' : ''})`);
+          this.setCommit(nd, N, true);
+          break;
+        }
+      }
+    }
+  }
+  setCommit(nd, N, byLeader){
+    for (let i = nd.commit + 1; i <= N; i++) {
+      const e = nd.log[i - 1], led = this.ledger[i];
+      if (!led) this.ledger[i] = {term:e.term, cmd:e.cmd, by:nd.id};
+      else if (led.term !== e.term || led.cmd !== e.cmd)
+        this.flag(`Two different entries were committed at index #${i}: ${this.S(led.by)} committed (term ${led.term}, “${led.cmd}”) but ${this.S(nd.id)} now commits (term ${e.term}, “${e.cmd}”).`);
+      if (byLeader && e.cmd !== 'no-op' && e.term === nd.term) this.emit('commit', `Client write “${e.cmd}” is committed at #${i} → client gets OK`);
+    }
+    nd.commit = N;
+  }
+  checkLeaderCompleteness(nd){
+    for (let i = 1; i < this.ledger.length; i++) {
+      const led = this.ledger[i]; if (!led) continue;
+      const e = nd.log[i - 1];
+      if (!e || e.term !== led.term || e.cmd !== led.cmd) {
+        this.flag(`${this.S(nd.id)} became leader of term ${nd.term} without committed entry #${i} (term ${led.term}, “${led.cmd}”). That entry had already been acknowledged to a client, and it will now be ${e ? 'overwritten' : 'lost'}.`);
+        return;
+      }
+    }
+  }
+  checkSafety(){ /* leader completeness is checked at election time; commit conflicts in setCommit */ }
+  flag(text){ if (!this.violation) { this.violation = text; this.emit('fault', '⚠ SAFETY VIOLATION: ' + text); } }
+
+  /* ---- clients */
+  clientWrite(id){
+    const nd = this.nodes[id];
+    if (!nd.alive) return {ok:false, msg:`${this.S(id)} is down`};
+    if (nd.role !== 'leader') return {ok:false, msg:`${this.S(id)} is not the leader` + (nd.leaderHint !== null ? ` — redirect to ${this.S(nd.leaderHint)}` : ' — leader unknown')};
+    const cmd = `set x=${++this.cmdCounter}`;
+    nd.log.push({term:nd.term, cmd});
+    this.emit('rep', `${this.S(id)} appends client write “${cmd}” as #${nd.log.length} (term ${nd.term}) and replicates it`);
+    this.broadcastAE(nd, false);
+    return {ok:true, msg:`${this.S(id)} appended “${cmd}”`};
+  }
+  writeToLeader(){
+    const l = this.leaderId();
+    if (l < 0) return {ok:false, msg:'No leader right now — the client has nobody to talk to'};
+    return this.clientWrite(l);
+  }
+
+  /* ---- scenario setup helpers */
+  setNode(i, o){
+    const nd = this.nodes[i];
+    if ('term' in o) nd.term = o.term;
+    if ('votedFor' in o) nd.votedFor = o.votedFor;
+    if ('log' in o) nd.log = o.log.map((e, k) => Array.isArray(e) ? {term:e[0], cmd:e[1]} : {term:e, cmd:'e' + (k + 1)});
+    if ('commit' in o) nd.commit = o.commit;
+    if ('alive' in o) nd.alive = o.alive;
+    if (o.role) nd.role = o.role;
+  }
+  finishSetup(){
+    this.ledger = [];
+    for (const nd of this.nodes) for (let i = 1; i <= nd.commit; i++) if (!this.ledger[i]) this.ledger[i] = {term:nd.log[i - 1].term, cmd:nd.log[i - 1].cmd, by:nd.id};
+    for (const nd of this.nodes) {
+      this.resetElection(nd);
+      if (nd.role === 'leader') {
+        nd.leaderHint = nd.id;
+        nd.nextIndex = this.nodes.map(() => nd.log.length + 1);
+        nd.matchIndex = this.nodes.map(() => 0);
+        nd.hbDeadline = this.time;
+      }
+    }
+    const l = this.leaderId();
+    if (l >= 0) for (const nd of this.nodes) if (nd.role !== 'leader') nd.leaderHint = l;
+    this.events = [];
+  }
+}
+
+/* ------------------------------------------------------------------ scenarios */
+const X1 = [[1, 'x']];
+const healthy5 = s => {
+  for (let i = 0; i < 5; i++) s.setNode(i, {term:1, votedFor:0, log:X1, commit:1, role:i === 0 ? 'leader' : 'follower'});
+  s.finishSetup();
+};
+const SCENARIOS = {
+  fresh: {
+    title:'Fresh cluster — leader election', n:null, play:true,
+    desc:'All nodes start as followers with empty logs. Watch the rings: the first election timer to run out makes that node a candidate. Then try crashing the leader.',
+    init(s){ s.finishSetup(); }, steps:[]
+  },
+  quorum: {
+    title:'Majority commit (quorum)', n:5, play:true,
+    desc:'A write is committed once a <b>majority</b> stores it. With 5 nodes, 3 are enough — even if two are unreachable. After healing, notice that a new leader can only commit older entries once it has committed one from its own term (step 6) — the Figure 8 rule at work.',
+    init: healthy5,
+    steps:[
+      {label:'1 · Cut off S4 and S5', run:a => { a.sim.isolate(3); a.sim.isolate(4); }},
+      {label:'2 · Write to leader → still commits (3 of 5)', run:a => a.write()},
+      {label:'3 · Also cut off S3', run:a => a.sim.isolate(2)},
+      {label:'4 · Write to leader → stuck, only 2 of 5', run:a => a.write()},
+      {label:'5 · Heal the network (the cut-off nodes\' inflated terms may force a new election)', run:a => a.sim.healAll()},
+      {label:'6 · Write to leader → commits everything before it too', run:a => a.write()},
+    ]
+  },
+  partition: {
+    title:'Partition & heal (stale leader)', n:5, play:true,
+    desc:'The old leader is cut off. It keeps accepting writes but can never commit them, while the majority elects a new leader. When the network heals, the old leader steps down and its uncommitted entry is overwritten.',
+    init: healthy5,
+    steps:[
+      {label:'1 · Isolate S1 (the leader)', run:a => a.sim.isolate(0)},
+      {label:'2 · Write to S1 (it cannot reach a majority)', run:a => a.writeTo(0)},
+      {label:'3 · Write to the new leader (after it is elected)', run:a => a.write()},
+      {label:'4 · Heal the network', run:a => a.sim.healAll()},
+    ]
+  },
+  splitvote: {
+    title:'Split votes — why timeouts are random', n:5, play:false,
+    desc:'If every node times out at the same moment, each votes for itself and nobody ever gets a majority: a livelock. Randomized election timeouts break the tie.',
+    init(s){ s.finishSetup(); },
+    steps:[
+      {label:'1 · Make all timeouts identical (3 s) and play', run:a => { const p = a.sim.params; p.elMin = p.elMax = 3000; p.dMin = p.dMax = 300; a.sim.nodes.forEach(n => { n.elStart = a.sim.time; n.elDeadline = a.sim.time + 3000; }); a.syncSliders(); }},
+      {label:'2 · Restore randomized timeouts (2.5–5 s)', run:a => { const p = a.sim.params; p.elMin = 2500; p.elMax = 5000; p.dMin = 200; p.dMax = 400; a.sim.nodes.forEach(n => a.sim.resetElection(n)); a.syncSliders(); }},
+    ]
+  },
+  restriction: {
+    title:'Election restriction (lagging candidate)', n:5, play:false,
+    desc:'S1–S4 hold the committed entries #1 and #2; S5 is missing #2. A candidate whose log is behind cannot win, so a new leader always has every committed entry.',
+    init(s){
+      const L = [[1, 'x'], [1, 'y']];
+      for (let i = 0; i < 4; i++) s.setNode(i, {term:2, votedFor:null, log:L, commit:2});
+      s.setNode(4, {term:2, votedFor:null, log:X1, commit:1});
+      s.finishSetup();
+    },
+    steps:[
+      {label:'1 · S5 times out first and asks for votes', run:a => a.sim.forceTimeout(4)},
+      {label:'2 · S2 times out instead', run:a => a.sim.forceTimeout(1)},
+      {label:'3 · Skip the election restriction, then let S5 try again', run:a => { a.setOpt('noRestriction', true); a.sim.forceTimeout(4); }},
+    ]
+  },
+  fig8: {
+    title:'Figure 8 — don’t commit old terms by counting', n:5, play:false,
+    desc:'The state from Figure 8(c) of the paper: entry #2 (term 2) sits on S1, S2, S3 — a majority — but it was written in an <b>older term</b>, so S1 must <b>not</b> commit it by counting. S5 holds a different entry (term 3) at #2. <b>Path A</b>: S1 crashes and S5 wins → #2 is overwritten (harmless, because it was never committed). <b>Path B</b>: S1 first replicates an entry from its <b>own</b> term 4 → #2 and #3 commit together, and S5 can no longer win. Turn the broken rule on first to see what would go wrong.',
+    init(s){
+      const A = [[1, 'x'], [2, 'a']];
+      s.setNode(0, {term:4, votedFor:0, log:A, commit:1, role:'leader'});
+      s.setNode(1, {term:4, votedFor:0, log:A, commit:1});
+      s.setNode(2, {term:4, votedFor:0, log:A, commit:1});
+      s.setNode(3, {term:3, votedFor:4, log:X1, commit:1});
+      s.setNode(4, {term:3, votedFor:4, log:[[1, 'x'], [3, 'b']], commit:1, alive:false});
+      s.finishSetup();
+    },
+    steps:[
+      {label:'0 · (optional) Enable the broken rule and let S1 replicate', run:a => a.setOpt('unsafeCommit', true)},
+      {label:'A1 · Crash S1', run:a => a.sim.crash(0)},
+      {label:'A2 · Restart S5 and start its election', run:a => { const s = a.sim; s.restart(4); s.forceTimeout(4); for (const n of s.nodes) if (n.alive && n.id !== 4 && n.role !== 'leader') n.elDeadline = s.time + s.params.elMax + 800; }},
+      {label:'B1 · Write to S1 (a term-4 entry) instead', run:a => a.writeTo(0)},
+    ]
+  },
+  fig7: {
+    title:'Figure 7 — repairing divergent logs', n:7, play:false,
+    desc:'The seven logs of Figure 7 in the paper. S1 has just won term 8. Followers are missing entries (S2, S3), have extra uncommitted ones (S4, S5), or hold conflicting entries from other terms (S6, S7). Press Play and watch the leader back up nextIndex and repair S2, S3, S6 and S7. S4 and S5 keep their extra entries until the leader appends something new — then press the button below and the conflicts are deleted.',
+    init(s){
+      const logs = [
+        [1,1,1,4,4,5,5,6,6,6], [1,1,1,4,4,5,5,6,6], [1,1,1,4], [1,1,1,4,4,5,5,6,6,6,6],
+        [1,1,1,4,4,5,5,6,6,6,7,7], [1,1,1,4,4,4,4], [1,1,1,2,2,2,3,3,3,3,3]
+      ];
+      const terms = [8, 6, 4, 6, 7, 4, 3];
+      logs.forEach((l, i) => s.setNode(i, {term:terms[i], votedFor:i === 0 ? 0 : null, log:l, commit:0, role:i === 0 ? 'leader' : 'follower'}));
+      s.finishSetup();
+    },
+    steps:[
+      {label:'Write to leader (a term-8 entry commits everything before it)', run:a => a.write()},
+    ]
+  },
+};
+
+/* ------------------------------------------------------------------ app / UI */
+const sim = new Sim();
+const app = {sim, paused:false, speed:1, selected:null, scenario:'fresh', hbShown:false};
+window.raftApp = app;
+
+const svg = $('#cluster'), W = 640, H = 560, CX = 320, CY = 288, RAD = 190, NR = 34;
+const layer = {};
+let nodeEls = [], edgeEls = {}, msgEls = new Map();
+const pos = (i, n) => { const a = -Math.PI / 2 + 2 * Math.PI * i / n; return {x:CX + RAD * Math.cos(a), y:CY + RAD * Math.sin(a), ux:Math.cos(a), uy:Math.sin(a)}; };
+
+function buildSvg(){
+  svg.innerHTML = '';
+  layer.edges = el('g', {}, svg); layer.msgs = el('g', {}, svg); layer.nodes = el('g', {}, svg); layer.fx = el('g', {}, svg);
+  const n = sim.n; edgeEls = {}; nodeEls = []; msgEls = new Map();
+  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
+    const A = pos(a, n), B = pos(b, n);
+    const g = el('g', {class:'edge-wrap'}, layer.edges);
+    const hit = el('line', {x1:A.x, y1:A.y, x2:B.x, y2:B.y, class:'hit'}, g);
+    el('title', {}, hit).textContent = `Click to cut or restore the link S${a + 1}–S${b + 1}`;
+    const line = el('line', {x1:A.x, y1:A.y, x2:B.x, y2:B.y, class:'edge'}, g);
+    hit.addEventListener('click', () => { sim.toggleCut(a, b); renderAll(true); });
+    edgeEls[pk(a, b)] = line;
+  }
+  const circ = 2 * Math.PI * (NR + 7);
+  for (let i = 0; i < n; i++) {
+    const P = pos(i, n);
+    const g = el('g', {class:'node', tabindex:0, role:'button', 'aria-label':`Node S${i + 1}`}, layer.nodes);
+    const ring = el('circle', {cx:P.x, cy:P.y, r:NR + 7, fill:'none', 'stroke-width':3, 'stroke-linecap':'round', 'stroke-dasharray':circ, transform:`rotate(-90 ${P.x} ${P.y})`}, g);
+    const body = el('circle', {cx:P.x, cy:P.y, r:NR, class:'body'}, g);
+    const name = el('text', {x:P.x, y:P.y - 1, class:'nname'}, g); name.textContent = 'S' + (i + 1);
+    const term = el('text', {x:P.x, y:P.y + 16, class:'nterm'}, g);
+    const lx = P.x + P.ux * (NR + 30), ly = P.y + P.uy * (NR + 30);
+    const role = el('text', {x:lx, y:ly, class:'nrole'}, g);
+    const vote = el('text', {x:lx, y:ly + 14, class:'nvote'}, g);
+    const x1 = el('line', {x1:P.x - 22, y1:P.y - 22, x2:P.x + 22, y2:P.y + 22, class:'cross'}, g);
+    const x2 = el('line', {x1:P.x + 22, y1:P.y - 22, x2:P.x - 22, y2:P.y + 22, class:'cross'}, g);
+    g.addEventListener('click', () => select(i));
+    g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i); } });
+    nodeEls.push({g, ring, body, term, role, vote, x1, x2, circ});
+  }
+}
+
+function select(i){ app.selected = app.selected === i ? null : i; renderInspector(true); renderAll(true); }
+
+function renderDiagram(){
+  const n = sim.n, t = sim.time;
+  for (const k in edgeEls) edgeEls[k].classList.toggle('cut', sim.cut.has(k));
+  sim.nodes.forEach((nd, i) => {
+    const e = nodeEls[i], role = nd.alive ? nd.role : 'dead', col = ROLE_COLOR[role];
+    e.body.setAttribute('stroke', col); e.body.setAttribute('fill', nd.alive ? col + '30' : '#1F2937');
+    e.g.classList.toggle('sel', app.selected === i);
+    e.term.textContent = 'T' + nd.term;
+    e.role.textContent = nd.alive ? nd.role[0].toUpperCase() + nd.role.slice(1) : 'Crashed';
+    e.role.setAttribute('fill', col);
+    e.vote.textContent = nd.alive && nd.role === 'candidate' ? `votes ${nd.votes.size}/${n}` : '';
+    e.x1.style.display = e.x2.style.display = nd.alive ? 'none' : '';
+    let f = 0;
+    if (nd.alive) {
+      if (nd.role === 'leader') { const s = nd.hbDeadline - sim.params.hb; f = (t - s) / sim.params.hb; }
+      else f = (t - nd.elStart) / Math.max(1, nd.elDeadline - nd.elStart);
+    }
+    f = Math.min(1, Math.max(0, f));
+    e.ring.setAttribute('stroke', nd.alive ? col : 'transparent');
+    e.ring.setAttribute('stroke-opacity', nd.role === 'leader' ? .55 : .9);
+    e.ring.setAttribute('stroke-dashoffset', e.circ * f);
+  });
+  // messages
+  const live = new Set();
+  for (const m of sim.msgs) {
+    live.add(m.id);
+    let me = msgEls.get(m.id);
+    const A = pos(m.from, n), B = pos(m.to, n);
+    const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
+    if (!me) {
+      const p = m.payload, reply = m.type === 'RVR' || m.type === 'AER';
+      let col, label;
+      if (m.type === 'RV') { col = '#A855F7'; label = `RequestVote (term ${p.term}) from S${m.from + 1}: last log term ${p.lastTerm}, index ${p.lastIdx}`; }
+      else if (m.type === 'RVR') { col = p.granted ? '#10B981' : '#EF4444'; label = `Vote ${p.granted ? 'granted' : 'denied'} (term ${p.term})`; }
+      else if (m.type === 'AE') { col = p.entries.length ? '#F59E0B' : '#3B82F6'; label = `AppendEntries (term ${p.term}): prev=(#${p.prevIdx}, term ${p.prevTerm}), ${p.entries.length} entries, leaderCommit=${p.commit}`; }
+      else { col = p.ok ? '#10B981' : '#EF4444'; label = `AppendEntries reply: ${p.ok ? 'success, match #' + p.match : 'rejected'}`; }
+      const g = el('g', {}, layer.msgs);
+      const c = el('circle', {r:reply ? 5 : 6.5, fill:reply ? '#0F172A' : col, stroke:col, 'stroke-width':reply ? 2.5 : 1.5}, g);
+      el('title', {}, g).textContent = label;
+      me = {g}; msgEls.set(m.id, me);
+    }
+    const prog = Math.min(1, Math.max(0, (t - m.sent) / Math.max(1, m.at - m.sent)));
+    const off = (m.type === 'RVR' || m.type === 'AER') ? -7 : 7;
+    const x0 = A.x + ux * NR, y0 = A.y + uy * NR, x1 = B.x - ux * NR, y1 = B.y - uy * NR;
+    me.g.setAttribute('transform', `translate(${x0 + (x1 - x0) * prog - uy * off} ${y0 + (y1 - y0) * prog + ux * off})`);
+  }
+  for (const [id, me] of msgEls) if (!live.has(id)) { me.g.remove(); msgEls.delete(id); }
+  // fx
+  layer.fx.innerHTML = '';
+  for (const f of sim.fx) {
+    const A = pos(f.from, n), B = pos(f.to, n), k = f.kind === 'cut' ? .3 : .5;
+    const x = A.x + (B.x - A.x) * k, y = A.y + (B.y - A.y) * k, age = (t - f.t) / 700;
+    const tx = el('text', {x, y:y + 6, 'text-anchor':'middle', fill:'#EF4444', 'font-size':18, 'font-weight':700, opacity:1 - age}, layer.fx);
+    tx.textContent = '✕';
+  }
+}
+
+let lastLogSig = '';
+function renderLogs(force){
+  const nodes = sim.nodes;
+  const sig = nodes.map(n => `${n.alive}${n.role}${n.term}${n.commit}|${n.log.map(e => e.term).join('.')}`).join(';') + '#' + sim.ledger.map(l => l ? l.term : '-').join('.') + (sim.violation ? 'V' : '');
+  if (!force && sig === lastLogSig) return; lastLogSig = sig;
+  const maxLen = Math.max(8, ...nodes.map(n => n.log.length), sim.ledger.length - 1);
+  const cell = (term, cls, title, txt) => `<div class="cell ${cls}" style="background:${termColor(term)}" title="${title}">${txt === undefined ? term : txt}</div>`;
+  let html = '<div class="lrow"><div class="lname"></div><div class="lcells">' + Array.from({length:maxLen}, (_, i) => `<div class="cell hdr">${i + 1}</div>`).join('') + '</div></div>';
+  let led = '';
+  for (let i = 1; i <= maxLen; i++) { const l = sim.ledger[i]; led += l ? cell(l.term, 'committed', `#${i} · term ${l.term} · “${l.cmd}” · committed by ${sim.S(l.by)}`) : '<div class="cell hdr"></div>'; }
+  html += `<div class="lrow ledger"><div class="lname">Committed<small>by any leader</small></div><div class="lcells">${led}</div></div>`;
+  for (const nd of nodes) {
+    let cells = '';
+    for (let i = 1; i <= maxLen; i++) {
+      const e = nd.log[i - 1];
+      if (!e) { cells += '<div class="cell hdr"></div>'; continue; }
+      const led2 = sim.ledger[i], bad = led2 && (led2.term !== e.term || led2.cmd !== e.cmd);
+      cells += cell(e.term, (i <= nd.commit ? 'committed ' : '') + (bad ? 'bad' : ''), `#${i} · term ${e.term} · “${e.cmd}”${i <= nd.commit ? ' · committed' : ' · not committed'}${bad ? ' · DIFFERS from the committed entry' : ''}`);
+    }
+    if (!nd.log.length) cells = '<span class="empty">empty log</span>';
+    const star = nd.alive && nd.role === 'leader' ? ' ★' : '';
+    html += `<div class="lrow ${nd.alive ? '' : 'dead'}"><div class="lname">${sim.S(nd.id)}${star} <small>T${nd.term}</small></div><div class="lcells">${cells}</div></div>`;
+  }
+  $('#logtable').innerHTML = html;
+}
+
+let lastEvSig = '';
+function renderEvents(){
+  const show = app.hbShown;
+  const ev = sim.events;
+  const sig = ev.length + ':' + show + ':' + (ev.length ? ev[ev.length - 1].t : 0);
+  if (sig === lastEvSig) return; lastEvSig = sig;
+  const out = [];
+  for (let i = ev.length - 1; i >= 0 && out.length < 120; i--) {
+    const e = ev[i]; if (e.kind === 'hb' && !show) continue;
+    out.push(`<div class="k-${e.kind}"><span class="t">${(e.t / 1000).toFixed(2)}s</span>${e.text.replace(/</g, '&lt;')}</div>`);
+  }
+  $('#events').innerHTML = out.join('') || '<div class="k-hb">Nothing has happened yet.</div>';
+}
+
+function renderBanner(){
+  const b = $('#banner');
+  if (sim.violation) {
+    const on = []; if (sim.params.unsafeCommit) on.push('“commit old-term entries by counting”'); if (sim.params.noRestriction) on.push('“skip the election restriction”');
+    b.style.display = 'block';
+    b.innerHTML = `<b>⚠ Safety violated.</b> ${sim.violation.replace(/</g, '&lt;')}` + (on.length ? `<br>This is exactly what Raft's rules prevent — you turned off ${on.join(' and ')}.` : '');
+  } else b.style.display = 'none';
+}
+
+function renderInspector(force){
+  const box = $('#inspect'), i = app.selected;
+  if (i === null) { if (force) box.innerHTML = '<span class="hint">Click a node in the diagram.</span>'; return; }
+  const nd = sim.nodes[i];
+  const dl = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  let rows = dl('Role', nd.alive ? nd.role : 'crashed') + dl('Term', nd.term) + dl('Voted for', nd.votedFor === null ? '—' : sim.S(nd.votedFor)) +
+    dl('Log length', nd.log.length) + dl('Commit index', nd.commit);
+  if (nd.alive && nd.role === 'leader') rows += dl('nextIndex', nd.nextIndex.map((v, k) => k === i ? '–' : v).join(', ')) + dl('matchIndex', nd.matchIndex.map((v, k) => k === i ? nd.log.length : v).join(', '));
+  const sig = i + '|' + nd.alive + '|' + nd.role;
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.innerHTML = `<b>${sim.S(i)}</b><dl class="kv" id="kv"></dl><div class="row" style="margin-top:8px">
+      <button id="n-crash" class="${nd.alive ? 'danger' : ''}">${nd.alive ? 'Crash' : 'Restart'}</button>
+      <button id="n-force" ${nd.alive && nd.role !== 'leader' ? '' : 'disabled'}>Force election timeout</button>
+      <button id="n-write">Write here</button>
+      <button id="n-iso">Isolate</button></div>`;
+    $('#n-crash').onclick = () => { nd.alive ? sim.crash(i) : sim.restart(i); renderAll(true); };
+    $('#n-force').onclick = () => { sim.forceTimeout(i); unpause(); };
+    $('#n-write').onclick = () => app.writeTo(i);
+    $('#n-iso').onclick = () => { sim.isolate(i); renderAll(true); };
+  }
+  $('#kv').innerHTML = rows;
+}
+
+function renderClock(){ $('#clock').textContent = `t = ${(sim.time / 1000).toFixed(2)} s`; }
+function renderAll(force){ renderDiagram(); renderLogs(force); renderEvents(); renderBanner(); renderInspector(false); renderClock(); updateButtons(); }
+
+/* ---- controls */
+let toastTimer = 0;
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600); }
+function setPaused(p){ app.paused = p; $('#play').textContent = p ? 'Play' : 'Pause'; }
+function unpause(){ setPaused(false); renderAll(true); }
+function updateButtons(){
+  $('#a-restart').disabled = !sim.nodes.some(n => !n.alive);
+}
+app.write = () => { const r = sim.writeToLeader(); toast(r.msg); unpause(); return r; };
+app.writeTo = i => { const r = sim.clientWrite(i); toast(r.msg); if (!r.ok) sim.emit('info', 'Client write failed: ' + r.msg); unpause(); return r; };
+app.setOpt = (k, v) => { sim.params[k] = v; const map = {noop:'#o-noop', unsafeCommit:'#o-unsafe', noRestriction:'#o-norestrict'}; $(map[k]).checked = v; unpause(); };
+
+const SLIDERS = [
+  ['dMin', 'Message delay — min', 20, 1500, 10, v => v + ' ms'],
+  ['dMax', 'Message delay — max', 20, 1500, 10, v => v + ' ms'],
+  ['drop', 'Message loss', 0, 60, 1, v => v + ' %'],
+  ['elMin', 'Election timeout — min', 300, 9000, 100, v => (v / 1000).toFixed(1) + ' s'],
+  ['elMax', 'Election timeout — max', 300, 12000, 100, v => (v / 1000).toFixed(1) + ' s'],
+  ['hb', 'Heartbeat interval', 100, 3000, 50, v => (v / 1000).toFixed(2) + ' s'],
+];
+function buildSliders(){
+  const box = $('#sliders'); box.innerHTML = '';
+  for (const [k, label, min, max, step, fmt] of SLIDERS) {
+    const d = document.createElement('div'); d.className = 'field';
+    const shown = k === 'drop' ? sim.params.drop * 100 : sim.params[k];
+    d.innerHTML = `<label for="s-${k}">${label}</label><output id="o-${k}">${fmt(shown)}</output><input id="s-${k}" type="range" min="${min}" max="${max}" step="${step}" value="${shown}">`;
+    box.appendChild(d);
+    $(`#s-${k}`).addEventListener('input', e => {
+      const v = +e.target.value; sim.params[k] = k === 'drop' ? v / 100 : v; $(`#o-${k}`).textContent = fmt(v); checkTiming();
+    });
+  }
+}
+function refreshSliders(){ for (const [k, , , , , fmt] of SLIDERS) { const v = k === 'drop' ? sim.params.drop * 100 : sim.params[k]; $(`#s-${k}`).value = v; $(`#o-${k}`).textContent = fmt(v); } }
+app.syncSliders = () => { checkTiming(); unpause(); };
+function checkTiming(){
+  const p = sim.params, w = [];
+  if (p.dMax < p.dMin) p.dMax = p.dMin;
+  if (p.elMax < p.elMin) p.elMax = p.elMin;
+  refreshSliders();
+  if (p.hb >= p.elMin) w.push('Heartbeat interval should be well below the election timeout, or followers will keep timing out.');
+  if (p.elMin <= 2 * p.dMax) w.push('Election timeout should be much longer than the message delay.');
+  if (p.elMin === p.elMax) w.push('Identical election timeouts → nodes time out together → split votes.');
+  $('#timewarn').textContent = w.join(' ');
+}
+
+function loadScenario(key, keepSeed){
+  app.scenario = key; const sc = SCENARIOS[key];
+  const n = sc.n || +$('#size').value;
+  Object.assign(sim.params, {dMin:DEFAULTS.dMin, dMax:DEFAULTS.dMax, drop:0, elMin:DEFAULTS.elMin, elMax:DEFAULTS.elMax, hb:DEFAULTS.hb, noop:false, unsafeCommit:false, noRestriction:false});
+  for (const id of ['#o-noop', '#o-unsafe', '#o-norestrict']) $(id).checked = false;
+  sim.reset(n, +$('#seed').value || 1);
+  sc.init(sim);
+  $('#size').value = String(n); $('#size').disabled = !!sc.n;
+  $('#scenario').value = key;
+  $('#sdesc').innerHTML = sc.desc;
+  const ol = $('#steps'); ol.innerHTML = '';
+  sc.steps.forEach(s => { const li = document.createElement('li'); const b = document.createElement('button'); b.textContent = s.label; b.onclick = () => { s.run(app); unpause(); }; li.appendChild(b); ol.appendChild(li); });
+  app.selected = null; $('#inspect').dataset.sig = ''; $('#inspect').innerHTML = '<span class="hint">Click a node in the diagram.</span>';
+  buildSvg(); buildSliders(); checkTiming(); lastLogSig = ''; lastEvSig = '';
+  setPaused(!sc.play); renderAll(true);
+}
+
+/* ---- wire up */
+(function init(){
+  const sel = $('#scenario');
+  for (const k in SCENARIOS) { const o = document.createElement('option'); o.value = k; o.textContent = SCENARIOS[k].title; sel.appendChild(o); }
+  sel.onchange = () => loadScenario(sel.value);
+  [0.25, 0.5, 1, 2, 4].forEach(s => { const b = document.createElement('button'); b.className = 'seg' + (s === 1 ? ' on' : ''); b.textContent = s + '×'; b.onclick = () => { app.speed = s; document.querySelectorAll('#speeds .seg').forEach(x => x.classList.toggle('on', x === b)); }; $('#speeds').appendChild(b); });
+  $('#play').onclick = () => setPaused(!app.paused);
+  $('#step').onclick = () => { setPaused(true); sim.stepOne(); renderAll(true); };
+  $('#reset').onclick = () => loadScenario(app.scenario);
+  $('#rseed').onclick = () => { $('#seed').value = 1 + Math.floor(Math.random() * 9999); loadScenario(app.scenario); };
+  $('#seed').onchange = () => loadScenario(app.scenario);
+  $('#size').onchange = () => loadScenario('fresh');
+  $('#a-write').onclick = () => app.write();
+  $('#a-crash').onclick = () => { const l = sim.leaderId(); if (l < 0) toast('There is no leader to crash'); else sim.crash(l); renderAll(true); };
+  $('#a-restart').onclick = () => { sim.nodes.forEach(n => sim.restart(n.id)); unpause(); };
+  $('#a-isolate').onclick = () => { const l = sim.leaderId(); if (l < 0) toast('There is no leader to isolate'); else sim.isolate(l); renderAll(true); };
+  $('#a-split').onclick = () => { sim.split(); renderAll(true); };
+  $('#a-heal').onclick = () => { sim.healAll(); renderAll(true); };
+  $('#o-noop').onchange = e => { sim.params.noop = e.target.checked; };
+  $('#o-unsafe').onchange = e => { sim.params.unsafeCommit = e.target.checked; };
+  $('#o-norestrict').onchange = e => { sim.params.noRestriction = e.target.checked; };
+  $('#o-hb').onchange = e => { app.hbShown = e.target.checked; renderEvents(); };
+  document.addEventListener('keydown', e => {
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === ' ' && e.target.tagName !== 'BUTTON' && !e.target.classList.contains('node')) { e.preventDefault(); setPaused(!app.paused); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); $('#step').click(); }
+    else if (e.key === 'r' || e.key === 'R') $('#reset').click();
+  });
+  loadScenario('fresh');
+  let last = performance.now();
+  function frame(now){
+    const dt = Math.min(50, now - last); last = now;
+    if (!app.paused && !document.hidden) sim.advance(dt * app.speed);
+    renderAll(false);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+})();
+</script>
+</body>
+</html>
