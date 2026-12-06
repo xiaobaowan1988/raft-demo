@@ -508,8 +508,8 @@ class RaftThumbnail(Scene):
     """YouTube 缩略图：manim -s -qh raft_derivation.py RaftThumbnail"""
     def construct(self):
         self.camera.background_color = C_BG
-        title = Text("从 0 推导 Raft", font=FONT, font_size=110, weight=BOLD, color=WHITE)
-        sub = Text("共识算法 · 7 幕动画讲解", font=FONT, font_size=44, color=C_LEADER)
+        title = Text("Raft From Scratch", font=FONT, font_size=96, weight=BOLD, color=WHITE)
+        sub = Text("Consensus · 7-Act Animation", font=FONT, font_size=44, color=C_LEADER)
         head = VGroup(title, sub).arrange(DOWN, buff=0.35).to_edge(UP, buff=0.7)
 
         roles = ["Follower", "Leader", "Follower"]

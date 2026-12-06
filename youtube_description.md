@@ -24,4 +24,4 @@ Chapters:
 
 **Tags**: Raft, consensus algorithm, distributed systems, distributed consensus, Manim, animation, explainer
 
-**Thumbnail**: generate with `manim -s -qh raft_derivation.py RaftThumbnail`. Its title text is Chinese; edit the two `Text(...)` lines in `RaftThumbnail` for an English version, e.g. "Raft From Scratch" / "Consensus · 7-Act Animation".
+**Thumbnail**: generate with `manim -s -qh raft_derivation.py RaftThumbnail` (English title: "Raft From Scratch").
