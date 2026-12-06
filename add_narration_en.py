@@ -32,3 +32,42 @@ V = "../media/videos/raft_linux/1080p60/RaftStory.mp4"
 cmd = ["ffmpeg","-v","error","-y","-i",V] + inputs + ["-filter_complex",fc,"-map","0:v","-map","[aout]","-c:v","copy","-c:a","aac","-b:a","160k","-t",str(END),"RaftStory_EN.mp4"]
 subprocess.run(cmd,check=True)
 print("done")
+
+
+# ---------- 英文字幕（SRT）：按每段音频的实际时长，在句子/分句间按字数分配 ----------
+def split_cues(text, max_chars=84):
+    out = []
+    for sent in re.split(r"(?<=[.?!])\s+", text.strip()):
+        if len(sent) <= max_chars:
+            out.append(sent)
+            continue
+        parts, cur = re.split(r"(?<=,)\s+", sent), ""
+        for p in parts:
+            if cur and len(cur) + 1 + len(p) > max_chars:
+                out.append(cur)
+                cur = p
+            else:
+                cur = (cur + " " + p).strip()
+        if cur:
+            out.append(cur)
+    return out
+
+def ts(x):
+    ms = int(round(x * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+cues = []
+for i, (t, txt) in enumerate(SEGS):
+    d = dur(f"s{i}.wav")
+    start = t + 0.3
+    pieces = split_cues(txt)
+    total = sum(len(p) for p in pieces)
+    pos = start
+    for p in pieces:
+        length = d * len(p) / total
+        cues.append((pos, pos + length - 0.05, p))
+        pos += length
+with open("RaftStory_EN.srt", "w", encoding="utf-8") as f:
+    for n, (a, b, p) in enumerate(cues, 1):
+        f.write(f"{n}\n{ts(a)} --> {ts(b)}\n{p}\n\n")
+print(f"srt: {len(cues)} cues")

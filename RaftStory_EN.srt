@@ -1,0 +1,156 @@
+1
+00:00:00,300 --> 00:00:04,476
+With a single server, one power failure takes the service down,
+
+2
+00:00:04,526 --> 00:00:06,154
+and the data may be lost.
+
+3
+00:00:06,204 --> 00:00:08,770
+So we keep backups on several machines.
+
+4
+00:00:15,300 --> 00:00:18,018
+How do several machines keep identical data?
+
+5
+00:00:18,068 --> 00:00:19,087
+Elect one Leader.
+
+6
+00:00:19,137 --> 00:00:20,345
+All writes go to it.
+
+7
+00:00:20,395 --> 00:00:22,861
+It records them as numbered log entries,
+
+8
+00:00:22,911 --> 00:00:25,755
+and replicates them to the Followers in order.
+
+9
+00:00:28,300 --> 00:00:29,955
+What if the Leader crashes?
+
+10
+00:00:30,005 --> 00:00:34,248
+A Follower whose randomized timeout fires first becomes a Candidate,
+
+11
+00:00:34,298 --> 00:00:36,774
+increments the term, and asks for votes.
+
+12
+00:00:36,824 --> 00:00:37,784
+A majority wins.
+
+13
+00:00:37,834 --> 00:00:40,941
+Majority voting means at most one Leader per term,
+
+14
+00:00:40,991 --> 00:00:44,540
+and term numbers force a revived old Leader to step down.
+
+15
+00:00:46,300 --> 00:00:50,100
+The Leader must not report success after writing only its own log.
+
+16
+00:00:50,150 --> 00:00:53,775
+An entry is committed once it is stored on a majority of nodes.
+
+17
+00:00:53,825 --> 00:00:56,342
+Then even if the Leader crashes immediately,
+
+18
+00:00:56,392 --> 00:00:58,850
+at least one surviving node still holds it.
+
+19
+00:01:06,300 --> 00:01:10,382
+But a majority is not enough for entries from older terms.
+
+20
+00:01:10,432 --> 00:01:15,297
+Here, S1 writes a in term two, replicates it only to S2, and crashes.
+
+21
+00:01:15,347 --> 00:01:18,289
+S5 wins term three, writes b, and crashes.
+
+22
+00:01:18,339 --> 00:01:21,709
+S1 restarts, wins term four, and copies a to S3.
+
+23
+00:01:21,759 --> 00:01:23,347
+Now three nodes hold a.
+
+24
+00:01:23,397 --> 00:01:28,334
+If we commit it and S1 crashes, S5 wins with its newer term three log,
+
+25
+00:01:28,384 --> 00:01:29,545
+and overwrites a.
+
+26
+00:01:29,595 --> 00:01:31,398
+A committed entry is lost.
+
+27
+00:01:31,448 --> 00:01:37,524
+So the rule is: a Leader counts replicas only to commit entries from its current term.
+
+28
+00:01:37,574 --> 00:01:40,160
+Older entries then commit indirectly.
+
+29
+00:01:45,300 --> 00:01:47,933
+A new Leader must hold every committed entry.
+
+30
+00:01:47,983 --> 00:01:51,450
+A candidate sends the term and index of its last log entry,
+
+31
+00:01:51,500 --> 00:01:54,490
+and a voter whose own log is newer refuses to vote.
+
+32
+00:01:57,300 --> 00:02:00,151
+After a node reconnects, its log may diverge.
+
+33
+00:02:00,201 --> 00:02:03,568
+The Leader sends the previous entry's index and term.
+
+34
+00:02:03,618 --> 00:02:06,405
+If the Follower cannot match it, it rejects,
+
+35
+00:02:06,455 --> 00:02:10,080
+and the Leader steps nextIndex back until the logs agree.
+
+36
+00:02:10,130 --> 00:02:12,853
+Then it overwrites the conflicting entries,
+
+37
+00:02:12,903 --> 00:02:15,625
+and leaderCommit advances the commit point.
+
+38
+00:02:21,300 --> 00:02:23,537
+Three concepts, two RPCs.
+
+39
+00:02:23,587 --> 00:02:25,915
+A teaching reconstruction.
+
