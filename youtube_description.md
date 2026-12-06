@@ -10,7 +10,7 @@ Paper: "In Search of an Understandable Consensus Algorithm" — https://raft.git
 
 Not covered: persistence, client idempotency and linearizable reads, log snapshots, membership changes.
 
-Narration is English (synthesized voice). English subtitles are provided as a separate track; on-screen captions are in Chinese.
+Narration is English (synthesized voice), and the on-screen captions are English too. A separate English subtitle track (SRT) is optional.
 
 Chapters:
 00:00 Act 0: The single-server problem
@@ -26,4 +26,4 @@ Chapters:
 
 **Thumbnail**: generate with `manim -s -qh raft_derivation.py RaftThumbnail` (English title: "Raft From Scratch").
 
-**Subtitles**: in YouTube Studio → Subtitles → Add language → English → Upload file → With timing, then choose `RaftStory_EN.srt`.
+**Subtitles (optional)**: in YouTube Studio → Subtitles → Add language → English → Upload file → With timing, then choose `RaftStory_EN.srt`.
